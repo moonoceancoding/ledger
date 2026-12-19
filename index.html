@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ledger</title>
+<meta name="claude:search" content="Ledger is a personal finance tracker. Add income and expenses, see monthly totals, spending by category and a six-month chart, set category budgets, search transactions, and import or export CSV. Similar to an expense manager or budget app.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f5f7f3;--card:#fff;--tx:#1a1e19;--mut:#667064;--br:#dfe4db;--pri:#1b5e20;--onp:#fff;--inc:#2e7d32;--exp:#c62828;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#121512;--card:#1c211b;--tx:#e8ece6;--mut:#9aa396;--br:#2c332a;--pri:#7fd18a;--onp:#0d1f0f;--inc:#6fd078;--exp:#ff8a80}}
+:root[data-theme="dark"]{--bg:#121512;--card:#1c211b;--tx:#e8ece6;--mut:#9aa396;--br:#2c332a;--pri:#7fd18a;--onp:#0d1f0f;--inc:#6fd078;--exp:#ff8a80}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+[hidden]{display:none!important}
+header,.mbar,main{max-width:820px;margin:0 auto;padding:12px 16px}
+header{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+h1{margin:0;font-size:22px;color:var(--pri)}
+button{font:inherit;cursor:pointer}
+.mbar{display:flex;justify-content:space-between;align-items:center;padding-top:0}
+.mbar button{background:var(--card);border:1px solid var(--br);color:var(--tx);border-radius:8px;width:40px;height:36px;font-size:20px}
+.mbar button:disabled{opacity:.35}
+.card{background:var(--card);border:1px solid var(--br);border-radius:12px;padding:14px;margin-bottom:10px}
+small{display:block;color:var(--mut)}.mut{color:var(--mut)}
+.big b{font-size:28px;display:block}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:10px}
+.grid .card{margin:0;padding:12px}.grid b{display:block;font-size:15px}
+.inc{color:var(--inc)}.exp{color:var(--exp)}
+.bar{height:8px;background:var(--br);border-radius:4px;overflow:hidden;margin:6px 0}
+.bar i{display:block;height:100%;background:var(--pri)}.bar i.over{background:var(--exp)}
+.between{display:flex;justify-content:space-between;gap:8px;align-items:center}
+.tx{display:flex;justify-content:space-between;gap:10px;padding:12px 4px;border-bottom:1px solid var(--br);cursor:pointer}
+input,select{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--br);border-radius:8px;padding:9px 10px;width:100%}
+.row{display:flex;gap:8px;margin-bottom:8px;align-items:center}
+.row label{display:flex;gap:4px;align-items:center;white-space:nowrap}.row input[type=checkbox]{width:auto}
+.lim{width:120px;text-align:right}
+.btn{background:var(--pri);color:var(--onp);border:0;border-radius:10px;padding:10px 16px;font-weight:600}
+.btn.sec{background:var(--card);color:var(--tx);border:1px solid var(--br)}.btn.dng{background:var(--exp);color:#fff}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--br);padding-bottom:env(safe-area-inset-bottom,0px);z-index:5}
+nav button{flex:1;background:none;border:0;padding:12px 4px;color:var(--mut)}nav button.on{color:var(--pri);font-weight:700}
+main{padding-bottom:150px}
+#fab{position:fixed;right:18px;bottom:calc(66px + env(safe-area-inset-bottom,0px));width:56px;height:56px;border-radius:50%;border:0;background:var(--pri);color:var(--onp);font-size:30px;z-index:6;box-shadow:0 3px 10px #0004}
+#modal{position:fixed;inset:0;background:#0007;z-index:10;display:flex;align-items:flex-end;justify-content:center}
+#modal>div{background:var(--bg);width:100%;max-width:480px;border-radius:16px 16px 0 0;padding:16px;padding-bottom:calc(16px + env(safe-area-inset-bottom,0px));max-height:92vh;overflow:auto;display:grid;gap:10px}
+.seg{display:flex;gap:8px}.seg button{flex:1;padding:10px;border:1px solid var(--br);background:var(--card);color:var(--tx);border-radius:8px}
+.seg button.on{background:var(--pri);color:var(--onp);border-color:var(--pri)}
+#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:130px;background:#222;color:#fff;padding:10px 14px;border-radius:8px;z-index:20;opacity:0;pointer-events:none;transition:opacity .2s}
+#toast.show{opacity:1}
+svg{width:100%;height:auto}svg text{fill:var(--mut);font-size:9px;text-anchor:middle}
+.fi{fill:var(--inc)}.fe{fill:var(--exp)}
+</style>
+</head>
+<body>
+<header><h1>Ledger</h1><small id="sync">Loading…</small></header>
+<div class="mbar"><button data-a="prev" aria-label="Previous month">‹</button><b id="mlabel"></b><button data-a="next" aria-label="Next month">›</button></div>
+<main>
+<section id="t-ov"></section>
+<section id="t-tx" hidden>
+ <div class="row"><input id="q" placeholder="Search…"><select id="ft" style="width:120px"><option value="">All</option><option value="EXPENSE">Expense</option><option value="INCOME">Income</option></select></div>
+ <div class="row"><label><input type="checkbox" id="all"> All time</label></div>
+ <div id="list"></div>
+</section>
+<section id="t-bu" hidden></section>
+<section id="t-da" hidden>
+ <div class="card"><b>Export</b><p class="mut">Download every transaction as a CSV (opens in Excel or Google Sheets).</p><button class="btn" data-a="exp">Export CSV</button></div>
+ <div class="card"><b>Import CSV</b><p class="mut">Columns: Date, Amount, Merchant, Category, Note, and optionally Type (Income or Expense). With no Type column, negative amounts are expenses and positive are income. Dates as dd/mm/yyyy or yyyy-mm-dd. Duplicates are skipped.</p><input type="file" id="file" accept=".csv,text/csv"></div>
+</section>
+</main>
+<button id="fab" data-a="add" aria-label="Add transaction">+</button>
+<nav>
+ <button class="on" data-tab="ov">Overview</button><button data-tab="tx">Transactions</button><button data-tab="bu">Budgets</button><button data-tab="da">Data</button>
+</nav>
+<div id="modal" hidden><div>
+ <b id="mt">Add transaction</b>
+ <div class="seg"><button data-ty="EXPENSE">Expense</button><button data-ty="INCOME">Income</button></div>
+ <input id="f-amt" inputmode="decimal" placeholder="Amount (₹)">
+ <input id="f-mer" placeholder="Merchant / description">
+ <select id="f-cat"></select>
+ <input id="f-note" placeholder="Note (optional)">
+ <input id="f-dt" type="datetime-local">
+ <div class="row"><button class="btn" data-a="save" style="flex:1">Save</button><button class="btn sec" data-a="close">Cancel</button></div>
+ <button class="btn dng" id="f-del" data-a="del" hidden>Delete</button>
+</div></div>
+<div id="toast"></div>
+<script>
+const E=['Food','Groceries','Transport','Fuel','Shopping','Bills','Rent','Health','Entertainment','Education','Travel','Business','Other'],
+      I=['Salary','Business','Rental','Interest','Refund','Gift','Other'];
+let txs=[],bud={},cur=new Date(),store=null,tab='ov',editId=null,mtype='EXPENSE',dc=0;
+cur=new Date(cur.getFullYear(),cur.getMonth(),1);
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=m=>(m<0?'-':'')+'₹'+(Math.abs(m)/100).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
+const loc=ms=>new Date(ms-new Date(ms).getTimezoneOffset()*60000).toISOString().slice(0,16);
+const inM=d=>{const a=d.getTime(),b=new Date(d.getFullYear(),d.getMonth()+1,1).getTime();return txs.filter(t=>t.dateMillis>=a&&t.dateMillis<b)};
+const sum=(l,ty)=>l.filter(t=>t.type===ty).reduce((s,t)=>s+t.amountMinor,0);
+function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),3000)}
+
+function render(){
+  $('#mlabel').textContent=cur.toLocaleString('en-IN',{month:'long',year:'numeric'});
+  const n=new Date();$('[data-a=next]').disabled=cur>=new Date(n.getFullYear(),n.getMonth(),1);
+  if(tab==='ov')ov();
+  if(tab==='tx')list();
+  if(tab==='bu'&&!document.activeElement?.closest('#t-bu'))bu();
+}
+function ov(){
+  const m=inM(cur),inc=sum(m,'INCOME'),ex=sum(m,'EXPENSE'),bal=sum(txs,'INCOME')-sum(txs,'EXPENSE'),by={};
+  m.filter(t=>t.type==='EXPENSE').forEach(t=>by[t.category]=(by[t.category]||0)+t.amountMinor);
+  const cats=Object.entries(by).sort((a,b)=>b[1]-a[1]);
+  const data=[5,4,3,2,1,0].map(i=>{const d=new Date(cur.getFullYear(),cur.getMonth()-i,1),l=inM(d);return[sum(l,'INCOME'),sum(l,'EXPENSE'),d.toLocaleString('en-IN',{month:'short'})]});
+  const mx=Math.max(1,...data.map(d=>Math.max(d[0],d[1])));
+  const svg=data.map((d,i)=>{const x=i*50+8,h1=d[0]/mx*90,h2=d[1]/mx*90;
+    return `<rect class="fi" x="${x}" y="${100-h1}" width="15" height="${h1}" rx="2"/><rect class="fe" x="${x+17}" y="${100-h2}" width="15" height="${h2}" rx="2"/><text x="${x+16}" y="115">${esc(d[2])}</text>`}).join('');
+  $('#t-ov').innerHTML=
+   `<div class="card big"><small>Balance (all recorded transactions)</small><b>${fmt(bal)}</b></div>
+    <div class="grid"><div class="card"><small>Income</small><b class="inc">${fmt(inc)}</b></div><div class="card"><small>Expenses</small><b class="exp">${fmt(ex)}</b></div><div class="card"><small>Net</small><b>${fmt(inc-ex)}</b></div></div>`+
+   (txs.length?'':'<p class="mut">No transactions yet. Tap + to add one, or import a CSV from the Data tab.</p>')+
+   `<div class="card"><b>Spending by category</b>${cats.length?cats.map(([c,a])=>`<div style="margin-top:10px"><div class="between"><span>${esc(c)}</span><span>${fmt(a)}</span></div><div class="bar"><i style="width:${ex?a/ex*100:0}%"></i></div></div>`).join(''):'<p class="mut">No expenses this month.</p>'}</div>
+    <div class="card"><b>Last 6 months</b><small><span class="inc">■</span> income &nbsp;<span class="exp">■</span> expenses</small><svg viewBox="0 0 300 120" role="img" aria-label="Income and expenses for the last six months">${svg}</svg></div>`;
+}
+function list(){
+  const q=$('#q').value.toLowerCase(),f=$('#ft').value,all=$('#all').checked;
+  const l=(all?txs:inM(cur)).filter(t=>(!f||t.type===f)&&(!q||[t.merchant,t.category,t.note].join(' ').toLowerCase().includes(q))).sort((a,b)=>b.dateMillis-a.dateMillis).slice(0,500);
+  $('#list').innerHTML=l.length?l.map(t=>`<div class="tx" data-a="edit" data-id="${esc(t.id)}"><div><b>${esc(t.merchant)}</b><small>${esc(t.category)} · ${new Date(t.dateMillis).toLocaleString('en-IN',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})}</small></div><b class="${t.type==='INCOME'?'inc':'exp'}">${t.type==='INCOME'?'+':'-'}${fmt(t.amountMinor)}</b></div>`).join(''):'<p class="mut">No transactions found.</p>';
+}
+function bu(){
+  const sp={};inM(cur).filter(t=>t.type==='EXPENSE').forEach(t=>sp[t.category]=(sp[t.category]||0)+t.amountMinor);
+  $('#t-bu').innerHTML='<p class="mut">Monthly limit per category in ₹. Leave blank for no limit.</p>'+E.map(c=>{const lim=bud[c]||0,s=sp[c]||0,p=lim?Math.min(100,s/lim*100):0;
+    return `<div class="card"><div class="between"><b>${esc(c)}</b><input class="lim" data-c="${esc(c)}" inputmode="decimal" placeholder="No limit" value="${lim?lim/100:''}"></div><div class="bar"><i class="${lim&&s>lim?'over':''}" style="width:${p}%"></i></div><small>${fmt(s)}${lim?' of '+fmt(lim):' spent'}</small></div>`}).join('');
+}
+
+/* ---------- storage: cloud (db) when signed in, otherwise this device ---------- */
+function localStore(){
+  let tx=[],bd={};try{tx=JSON.parse(localStorage.getItem('lg_tx')||'[]');bd=JSON.parse(localStorage.getItem('lg_bd')||'{}')}catch(e){}
+  const put=()=>{try{localStorage.setItem('lg_tx',JSON.stringify(tx));localStorage.setItem('lg_bd',JSON.stringify(bd))}catch(e){}txs=tx.slice();bud={...bd};render()};
+  return{async init(){put()},
+    async add(d){tx.push({...d,id:'l'+Date.now().toString(36)+Math.random().toString(36).slice(2,6)});put()},
+    async set(id,d){tx=tx.map(t=>t.id===id?{...d,id}:t);put()},
+    async del(id){tx=tx.filter(t=>t.id!==id);put()},
+    async saveBudgets(m){bd=m;put()}};
+}
+function dbStore(db,uid){
+  const col=db.collection('data/users/'+uid);
+  return{init(){return new Promise(res=>{col.onSnapshot(s=>{const l=[];s.docs.forEach(d=>{const v=d.data()||{};if(d.id==='_budgets')bud={...(v.map||{})};else if(v.type)l.push({...v,id:d.id})});txs=l;render();res()},e=>{toast('Sync error: '+(e.code||'unknown'));res()})})},
+    add:d=>col.add(d),set:(id,d)=>col.doc(id).set(d),del:id=>col.doc(id).delete(),saveBudgets:m=>col.doc('_budgets').set({map:m})};
+}
+
+/* ---------- add / edit ---------- */
+function cats(sel){const l=(mtype==='INCOME'?I:E).slice();if(sel&&!l.includes(sel))l.push(sel);$('#f-cat').innerHTML=l.map(c=>`<option${c===sel?' selected':''}>${esc(c)}</option>`).join('')}
+function tg(){document.querySelectorAll('[data-ty]').forEach(b=>b.classList.toggle('on',b.dataset.ty===mtype))}
+function openM(id){
+  editId=id||null;const t=id?txs.find(x=>x.id===id):null;mtype=t?t.type:'EXPENSE';
+  $('#f-amt').value=t?t.amountMinor/100:'';$('#f-mer').value=t?t.merchant:'';$('#f-note').value=t?t.note||'':'';
+  $('#f-dt').value=loc(t?t.dateMillis:Date.now());cats(t?t.category:'Other');tg();
+  $('#f-del').hidden=!t;$('#mt').textContent=t?'Edit transaction':'Add transaction';$('#modal').hidden=false;
+}
+async function save(){
+  const a=Math.round(parseFloat(String($('#f-amt').value).replace(/,/g,''))*100),mer=$('#f-mer').value.trim(),ms=new Date($('#f-dt').value).getTime();
+  if(!(a>0)||!mer||isNaN(ms))return toast('Enter an amount, merchant and date');
+  const d={type:mtype,amountMinor:a,merchant:mer,category:$('#f-cat').value,note:$('#f-note').value.trim(),dateMillis:ms};
+  try{editId?await store.set(editId,d):await store.add(d);$('#modal').hidden=true}catch(e){toast('Could not save: '+(e.code||e.message))}
+}
+async function del(){
+  const b=$('#f-del');
+  if(!dc){dc=1;b.textContent='Tap again to delete';setTimeout(()=>{dc=0;b.textContent='Delete'},3000);return}
+  dc=0;b.textContent='Delete';
+  try{await store.del(editId);$('#modal').hidden=true}catch(e){toast('Could not delete')}
+}
+
+/* ---------- CSV ---------- */
+function parseCSV(t){const rows=[];let r=[],c='',q=false;
+  for(let i=0;i<t.length;i++){const ch=t[i];
+    if(q){if(ch==='"'){if(t[i+1]==='"'){c+='"';i++}else q=false}else c+=ch}
+    else if(ch==='"')q=true;else if(ch===','){r.push(c);c=''}
+    else if(ch==='\n'||ch==='\r'){if(ch==='\r'&&t[i+1]==='\n')i++;r.push(c);c='';if(r.some(x=>x!==''))rows.push(r);r=[]}
+    else c+=ch}
+  r.push(c);if(r.some(x=>x!==''))rows.push(r);return rows}
+function pd(s){s=(s||'').trim();const m=s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})/);if(m){let y=+m[3];if(y<100)y+=2000;return new Date(y,+m[2]-1,+m[1],12).getTime()}return new Date(s).getTime()}
+async function imp(file){
+  const rows=parseCSV((await file.text()).replace(/^\uFEFF/,''));if(rows.length<2)return toast('No rows found');
+  const h=rows[0].map(x=>x.trim().toLowerCase()),ix=(...n)=>h.findIndex(x=>n.some(k=>x.includes(k)));
+  const iD=ix('date'),iT=ix('type'),iA=ix('amount'),iM=ix('merchant','description','payee','narration','title','name'),iC=ix('category'),iN=ix('note','remark');
+  if(iD<0||iA<0)return toast('CSV needs at least Date and Amount columns');
+  const seen=new Set(txs.map(t=>t.dateMillis+'|'+t.amountMinor+'|'+t.merchant));let n=0,sk=0;
+  for(const r of rows.slice(1)){
+    const raw=parseFloat((r[iA]||'').replace(/[₹,\s]/g,'')),ms=pd(r[iD]);
+    if(!raw||isNaN(ms)){sk++;continue}
+    const ty=iT>=0?(/^(inc|cr|in)/i.test((r[iT]||'').trim())?'INCOME':'EXPENSE'):(raw<0?'EXPENSE':'INCOME');
+    const d={type:ty,amountMinor:Math.round(Math.abs(raw)*100),merchant:((iM>=0?r[iM]:'')||'').trim()||'Imported',category:((iC>=0?r[iC]:'')||'').trim()||'Other',note:((iN>=0?r[iN]:'')||'').trim(),dateMillis:ms};
+    const k=d.dateMillis+'|'+d.amountMinor+'|'+d.merchant;if(seen.has(k)){sk++;continue}seen.add(k);
+    try{await store.add(d);n++}catch(e){sk++}
+  }
+  toast(`Imported ${n}, skipped ${sk}`);
+}
+async function exp(){
+  const q=v=>{v=String(v??'');if(/^[=+\-@]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"'};
+  const rows=[['Date','Type','Amount','Merchant','Category','Note'],...txs.slice().sort((a,b)=>a.dateMillis-b.dateMillis).map(t=>[loc(t.dateMillis).replace('T',' '),t.type,(t.amountMinor/100).toFixed(2),t.merchant,t.category,t.note||''])];
+  try{const dl=await claude.use('downloads');if(!dl)return toast('Download is not available here');await dl.save({filename:'ledger-export.csv',data:rows.map(r=>r.map(q).join(',')).join('\n')})}catch(e){toast('Export cancelled')}
+}
+
+/* ---------- events ---------- */
+document.addEventListener('click',e=>{
+  if(e.target.id==='modal'){$('#modal').hidden=true;return}
+  const b=e.target.closest('[data-a],[data-tab],[data-ty]');if(!b)return;const d=b.dataset;
+  if(d.tab){tab=d.tab;['ov','tx','bu','da'].forEach(k=>$('#t-'+k).hidden=k!==tab);document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));$('.mbar').hidden=tab==='da';$('#fab').hidden=false;render();return}
+  if(d.ty){mtype=d.ty;cats('Other');tg();return}
+  const acts={prev(){cur=new Date(cur.getFullYear(),cur.getMonth()-1,1);render()},next(){cur=new Date(cur.getFullYear(),cur.getMonth()+1,1);render()},add(){openM()},edit(){openM(d.id)},close(){$('#modal').hidden=true},save,del,exp};
+  (acts[d.a]||(()=>{}))();
+});
+$('#q').addEventListener('input',list);$('#ft').addEventListener('change',list);$('#all').addEventListener('change',list);
+$('#file').addEventListener('change',async e=>{const f=e.target.files[0];if(f){await imp(f);e.target.value=''}});
+document.addEventListener('change',async e=>{
+  const i=e.target.closest?.('.lim');if(!i)return;
+  const v=Math.round(parseFloat(String(i.value).replace(/,/g,''))*100);
+  const m={...bud};if(v>0)m[i.dataset.c]=v;else delete m[i.dataset.c];
+  try{await store.saveBudgets(m);bud=m;render()}catch(err){toast('Could not save budget')}
+});
+
+/* ---------- start ---------- */
+(async()=>{
+  render();
+  let st=null;
+  try{
+    st=await Promise.race([(async()=>{
+      if(typeof claude==='undefined')return null;
+      const user=await claude.use('user'),db=await claude.use('db');
+      if(!user||!db)return null;
+      const id=await user.id();return id?dbStore(db,id):null})(),new Promise(r=>setTimeout(()=>r(null),10000))]);
+  }catch(e){}
+  store=st||localStore();
+  $('#sync').textContent=st?'☁ Synced to your Claude account':'Saved on this device only';
+  await store.init();
+})();
+</script>
+</body>
+</html>
