@@ -65,6 +65,9 @@ svg{width:100%;height:auto}svg text{fill:var(--mut);font-size:9px;text-anchor:mi
  <div class="card"><b>Export</b><p class="mut">Download every transaction as a CSV (opens in Excel or Google Sheets).</p><button class="btn" data-a="exp">Export CSV</button></div>
  <div class="card"><b>Import CSV</b><p class="mut">Columns: Date, Amount, Merchant, Category, Note, and optionally Type (Income or Expense). With no Type column, negative amounts are expenses and positive are income. Dates as dd/mm/yyyy or yyyy-mm-dd. Duplicates are skipped.</p><input type="file" id="file" accept=".csv,text/csv"></div>
  <div class="card"><b>Test with a bank SMS</b><p class="mut">Paste a bank debit or credit alert to see the reason prompt. Delete any OTP text first.</p><textarea id="smsin" rows="3" style="width:100%;font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--br);border-radius:8px;padding:9px 10px;margin-bottom:8px"></textarea><button class="btn" data-a="smsgo">Detect</button></div>
+ <div class="card" id="syncCard" hidden><b>Cloud sync (Supabase)</b><p class="mut" id="syncSt">Not connected.</p>
+  <div id="syncForm" style="display:grid;gap:8px"><input id="sb-url" placeholder="Supabase project URL"><input id="sb-key" placeholder="Anon / publishable key"><input id="sb-em" type="email" placeholder="Email"><input id="sb-pw" type="password" placeholder="Password"><button class="btn" data-a="sblogin">Sign in &amp; sync</button></div>
+  <div id="syncAct" class="row" hidden><button class="btn" data-a="sbsync">Sync now</button><button class="btn sec" data-a="sbout">Sign out</button></div></div>
 </section>
 </main>
 <button id="fab" data-a="add" aria-label="Add transaction">+</button>
@@ -130,14 +133,23 @@ function bu(){
 }
 
 /* ---------- storage: cloud (db) when signed in, otherwise this device ---------- */
+function uid(){return(window.crypto&&crypto.randomUUID)?crypto.randomUUID():'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const r=Math.random()*16|0;return(c==='x'?r:(r&3|8)).toString(16)})}
+const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function localStore(){
   let tx=[],bd={};try{tx=JSON.parse(localStorage.getItem('lg_tx')||'[]');bd=JSON.parse(localStorage.getItem('lg_bd')||'{}')}catch(e){}
-  const put=()=>{try{localStorage.setItem('lg_tx',JSON.stringify(tx));localStorage.setItem('lg_bd',JSON.stringify(bd))}catch(e){}txs=tx.slice();bud={...bd};render()};
-  return{async init(){put()},
-    async add(d){tx.push({...d,id:'l'+Date.now().toString(36)+Math.random().toString(36).slice(2,6)});put()},
-    async set(id,d){tx=tx.map(t=>t.id===id?{...d,id}:t);put()},
-    async del(id){tx=tx.filter(t=>t.id!==id);put()},
-    async saveBudgets(m){bd=m;put()}};
+  tx=tx.map(t=>UUID.test(t.id)?t:{...t,id:uid(),updatedAt:Date.now(),syncedAt:null});
+  const now=()=>Date.now();
+  const persist=()=>{try{localStorage.setItem('lg_tx',JSON.stringify(tx));localStorage.setItem('lg_bd',JSON.stringify(bd))}catch(e){}};
+  const put=(sync=true)=>{persist();txs=tx.filter(t=>!t.deleted&&(t.status||'CONFIRMED')==='CONFIRMED');bud={...bd};render();if(sync)schedSync()};
+  return{local:true,
+    async init(){put(false)},
+    async add(d){tx.push({...d,source:'WEB',status:'CONFIRMED',id:uid(),updatedAt:now(),syncedAt:null});put()},
+    async set(id,d){tx=tx.map(t=>t.id===id?{...t,...d,updatedAt:now(),syncedAt:null}:t);put()},
+    async del(id){tx=tx.map(t=>t.id===id?{...t,deleted:true,updatedAt:now(),syncedAt:null}:t);put()},
+    async saveBudgets(m){bd=m;put(false)},
+    dirty(){return tx.filter(t=>t.syncedAt==null||t.updatedAt>t.syncedAt)},
+    markSynced(list){const m=new Map(list.map(t=>[t.id,t.updatedAt]));tx=tx.map(t=>m.has(t.id)&&m.get(t.id)===t.updatedAt?{...t,syncedAt:now()}:t);persist()},
+    applyRemote(rows){let ch=false;for(const r of rows){const i=tx.findIndex(t=>t.id===r.id);if(i<0){tx.push({...r,syncedAt:now()});ch=true}else if(r.updatedAt>tx[i].updatedAt){tx[i]={...r,syncedAt:now()};ch=true}}if(ch)put(false);else persist()}};
 }
 function dbStore(db,uid){
   const col=db.collection('data/users/'+uid);
@@ -204,7 +216,7 @@ document.addEventListener('click',e=>{
   const b=e.target.closest('[data-a],[data-tab],[data-ty]');if(!b)return;const d=b.dataset;
   if(d.tab){tab=d.tab;['ov','tx','bu','da'].forEach(k=>$('#t-'+k).hidden=k!==tab);document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));$('.mbar').hidden=tab==='da';$('#fab').hidden=false;render();return}
   if(d.ty){mtype=d.ty;cats('Other');tg();return}
-  const acts={prev(){cur=new Date(cur.getFullYear(),cur.getMonth()-1,1);render()},next(){cur=new Date(cur.getFullYear(),cur.getMonth()+1,1);render()},add(){openM()},edit(){openM(d.id)},close(){$('#modal').hidden=true},save,del,exp,smsgo(){fromSms($('#smsin').value)}};
+  const acts={prev(){cur=new Date(cur.getFullYear(),cur.getMonth()-1,1);render()},next(){cur=new Date(cur.getFullYear(),cur.getMonth()+1,1);render()},add(){openM()},edit(){openM(d.id)},close(){$('#modal').hidden=true},save,del,exp,smsgo(){fromSms($('#smsin').value)},sblogin,sbsync,sbout};
   (acts[d.a]||(()=>{}))();
 });
 $('#q').addEventListener('input',list);$('#ft').addEventListener('change',list);$('#all').addEventListener('change',list);
@@ -247,6 +259,71 @@ function chkHash(){
 }
 addEventListener('hashchange',chkHash);
 
+/* ---------- Supabase sync (offline-first, same rules as the Android app) ---------- */
+const SB={get(){try{return JSON.parse(localStorage.getItem('lg_sb')||'null')}catch(e){return null}},set(v){try{localStorage.setItem('lg_sb',JSON.stringify(v))}catch(e){}}};
+const toRemote=t=>({id:t.id,type:t.type,amount_minor:t.amountMinor,merchant:t.merchant,category:t.category,note:t.note||'',date_millis:t.dateMillis,source:t.source||'WEB',status:t.status||'CONFIRMED',fingerprint:t.fingerprint||null,client_updated_at:t.updatedAt,deleted:!!t.deleted});
+const fromRemote=r=>({id:r.id,type:r.type,amountMinor:r.amount_minor,merchant:r.merchant||'',category:r.category||'Other',note:r.note||'',dateMillis:r.date_millis,source:r.source,status:r.status,fingerprint:r.fingerprint,updatedAt:r.client_updated_at,deleted:!!r.deleted});
+let syncing=false,syncT=null;
+function syncMsg(m){$('#syncSt').textContent=m}
+function showSync(){const c=SB.get(),on=!!(c&&c.refresh);$('#syncForm').hidden=on;$('#syncAct').hidden=!on;
+  if(on)syncMsg('Signed in as '+c.email+(c.last?' · last sync '+new Date(c.last).toLocaleString('en-IN'):''));}
+async function sbToken(){
+  let c=SB.get();if(!c||!c.refresh)throw new Error('Not signed in');
+  if(Date.now()<c.exp-60000)return c.access;
+  const r=await fetch(c.url+'/auth/v1/token?grant_type=refresh_token',{method:'POST',headers:{apikey:c.key,'Content-Type':'application/json'},body:JSON.stringify({refresh_token:c.refresh})});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok){if(r.status>=400&&r.status<500){SB.set(null);showSync()}throw new Error('Session expired, sign in again')}
+  c={...c,access:j.access_token,refresh:j.refresh_token,exp:Date.now()+j.expires_in*1000};SB.set(c);return c.access;
+}
+async function sblogin(){
+  const url=$('#sb-url').value.trim().replace(/\/+$/,''),key=$('#sb-key').value.trim(),email=$('#sb-em').value.trim(),pw=$('#sb-pw').value;
+  if(!url||!key||!email||!pw)return toast('Fill in all four fields');
+  syncMsg('Signing in…');
+  try{
+    const r=await fetch(url+'/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey:key,'Content-Type':'application/json'},body:JSON.stringify({email,password:pw})});
+    const j=await r.json();if(!r.ok)throw new Error(j.error_description||j.msg||'Sign-in failed');
+    SB.set({url,key,email,access:j.access_token,refresh:j.refresh_token,exp:Date.now()+j.expires_in*1000,cursor:'1970-01-01T00:00:00Z'});
+    $('#sb-pw').value='';showSync();await syncNow();
+  }catch(e){syncMsg('Sign-in failed: '+e.message)}
+}
+function sbout(){SB.set(null);showSync();syncMsg('Signed out. Your data stays on this device.')}
+function sbsync(){syncNow(true)}
+function schedSync(){if(!SB.get()||!store||!store.local)return;clearTimeout(syncT);syncT=setTimeout(syncNow,2000)}
+async function syncNow(manual){
+  const c0=SB.get();if(!c0||!c0.refresh||!store||!store.local||syncing)return;
+  if(!navigator.onLine){syncMsg('Offline. Changes are saved and will sync when internet is back.');return}
+  syncing=true;
+  try{
+    const tok=await sbToken(),c=SB.get(),H={apikey:c.key,Authorization:'Bearer '+tok,'Content-Type':'application/json'};
+    let sent=0,got=0;const dirty=store.dirty();
+    for(let i=0;i<dirty.length;i+=200){
+      const b=dirty.slice(i,i+200);
+      const r=await fetch(c.url+'/rest/v1/transactions?on_conflict=id',{method:'POST',headers:{...H,Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify(b.map(toRemote))});
+      if(!r.ok)throw new Error('Upload failed ('+r.status+')');
+      store.markSynced(b);sent+=b.length;
+    }
+    let cur=SB.get().cursor;
+    for(;;){
+      const r=await fetch(c.url+'/rest/v1/transactions?select=*&updated_at=gt.'+encodeURIComponent(cur)+'&order=updated_at.asc&limit=1000',{headers:H});
+      if(!r.ok)throw new Error('Download failed ('+r.status+')');
+      const rows=await r.json();if(!rows.length)break;
+      store.applyRemote(rows.map(fromRemote));got+=rows.length;
+      cur=rows[rows.length-1].updated_at;SB.set({...SB.get(),cursor:cur});
+      if(rows.length<1000)break;
+    }
+    SB.set({...SB.get(),last:Date.now()});showSync();syncMsg($('#syncSt').textContent+' (sent '+sent+', received '+got+')');
+    if(manual)toast('Synced');
+  }catch(e){
+    syncMsg(e instanceof TypeError?'Offline. Changes are saved and will sync when internet is back.':'Sync failed: '+e.message);
+  }finally{syncing=false}
+}
+function initSync(){
+  $('#syncCard').hidden=false;showSync();
+  addEventListener('online',()=>syncNow());
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncNow()});
+  setInterval(()=>syncNow(),60000);syncNow();
+}
+
 /* ---------- start ---------- */
 (async()=>{
   render();
@@ -261,6 +338,7 @@ addEventListener('hashchange',chkHash);
   store=st||localStore();
   $('#sync').textContent=st?'☁ Synced to your Claude account':'Saved on this device only';
   await store.init();
+  if(!st)initSync();
   chkHash();
 })();
 </script>
