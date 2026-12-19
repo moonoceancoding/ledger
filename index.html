@@ -64,6 +64,7 @@ svg{width:100%;height:auto}svg text{fill:var(--mut);font-size:9px;text-anchor:mi
 <section id="t-da" hidden>
  <div class="card"><b>Export</b><p class="mut">Download every transaction as a CSV (opens in Excel or Google Sheets).</p><button class="btn" data-a="exp">Export CSV</button></div>
  <div class="card"><b>Import CSV</b><p class="mut">Columns: Date, Amount, Merchant, Category, Note, and optionally Type (Income or Expense). With no Type column, negative amounts are expenses and positive are income. Dates as dd/mm/yyyy or yyyy-mm-dd. Duplicates are skipped.</p><input type="file" id="file" accept=".csv,text/csv"></div>
+ <div class="card"><b>Test with a bank SMS</b><p class="mut">Paste a bank debit or credit alert to see the reason prompt. Delete any OTP text first.</p><textarea id="smsin" rows="3" style="width:100%;font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--br);border-radius:8px;padding:9px 10px;margin-bottom:8px"></textarea><button class="btn" data-a="smsgo">Detect</button></div>
 </section>
 </main>
 <button id="fab" data-a="add" aria-label="Add transaction">+</button>
@@ -76,7 +77,7 @@ svg{width:100%;height:auto}svg text{fill:var(--mut);font-size:9px;text-anchor:mi
  <input id="f-amt" inputmode="decimal" placeholder="Amount (₹)">
  <input id="f-mer" placeholder="Merchant / description">
  <select id="f-cat"></select>
- <input id="f-note" placeholder="Note (optional)">
+ <input id="f-note" placeholder="Reason / note (optional)">
  <input id="f-dt" type="datetime-local">
  <div class="row"><button class="btn" data-a="save" style="flex:1">Save</button><button class="btn sec" data-a="close">Cancel</button></div>
  <button class="btn dng" id="f-del" data-a="del" hidden>Delete</button>
@@ -203,7 +204,7 @@ document.addEventListener('click',e=>{
   const b=e.target.closest('[data-a],[data-tab],[data-ty]');if(!b)return;const d=b.dataset;
   if(d.tab){tab=d.tab;['ov','tx','bu','da'].forEach(k=>$('#t-'+k).hidden=k!==tab);document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));$('.mbar').hidden=tab==='da';$('#fab').hidden=false;render();return}
   if(d.ty){mtype=d.ty;cats('Other');tg();return}
-  const acts={prev(){cur=new Date(cur.getFullYear(),cur.getMonth()-1,1);render()},next(){cur=new Date(cur.getFullYear(),cur.getMonth()+1,1);render()},add(){openM()},edit(){openM(d.id)},close(){$('#modal').hidden=true},save,del,exp};
+  const acts={prev(){cur=new Date(cur.getFullYear(),cur.getMonth()-1,1);render()},next(){cur=new Date(cur.getFullYear(),cur.getMonth()+1,1);render()},add(){openM()},edit(){openM(d.id)},close(){$('#modal').hidden=true},save,del,exp,smsgo(){fromSms($('#smsin').value)}};
   (acts[d.a]||(()=>{}))();
 });
 $('#q').addEventListener('input',list);$('#ft').addEventListener('change',list);$('#all').addEventListener('change',list);
@@ -214,6 +215,37 @@ document.addEventListener('change',async e=>{
   const m={...bud};if(v>0)m[i.dataset.c]=v;else delete m[i.dataset.c];
   try{await store.saveBudgets(m);bud=m;render()}catch(err){toast('Could not save budget')}
 });
+
+/* ---------- bank SMS hand-off ---------- */
+const BAD=['your','you','me','the','account','a','ac','bank','upi','neft','imps','rtgs','atm','vpa','card','cash'];
+const TL="(?=\\s+(?:ref|on|upi|from|avl|bal|via|using|a/c|ac|txn|if|not|call|dated)\\b|[.,;(]|$)";
+const RX={to:new RegExp("\\b(?:trf to|transfer(?:red)? to|paid to|sent to|towards|to)\\s+(?:vpa\\s+)?([A-Za-z][A-Za-z0-9&'._@ -]{1,35}?)"+TL,'gi'),at:new RegExp("\\b(?:at|@)\\s+([A-Za-z][A-Za-z0-9&'._ -]{1,35}?)"+TL,'gi'),fr:new RegExp("\\b(?:from|by)\\s+(?:vpa\\s+)?([A-Za-z][A-Za-z0-9&'._@ -]{1,35}?)"+TL,'gi')};
+const KW={Food:['zomato','swiggy','restaurant','cafe','pizza','dhaba'],Groceries:['bigbasket','blinkit','zepto','dmart','milk','dairy'],Transport:['uber','ola','rapido','metro','irctc','fastag'],Fuel:['petrol','fuel','hpcl','bpcl','iocl'],Shopping:['amazon','flipkart','myntra','meesho'],Bills:['airtel','jio','electricity','msedcl','recharge','insurance']};
+function gcat(m,ty){if(ty==='INCOME')return/salary/i.test(m)?'Salary':'Other';const l=m.toLowerCase();for(const k in KW)if(KW[k].some(w=>l.includes(w)))return k;return'Other'}
+function parseSms(b){
+  if(/\b(otp|one[\s-]?time|verification code|cvv|password|passcode|request(ed)?|due (on|by|date)|will be (debited|credited)|mandate|declined|failed|unsuccessful|offer|apply now|pre-?approved|click)\b/i.test(b))return null;
+  const t=b.replace(/\b(credit|debit)\s+card\b/gi,' card ');let am=null;
+  for(const m of t.matchAll(/(?:rs\.?|inr|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/gi)){if(!/bal|limit|avl/.test(t.slice(Math.max(0,m.index-18),m.index).toLowerCase())){am=m[1];break}}
+  const a=Math.round(parseFloat((am||'').replace(/,/g,''))*100);if(!(a>0))return null;
+  const d=t.search(/\b(debited|spent|withdrawn|paid|sent|purchased?|dr|used for)\b/i),c=t.search(/\b(credited|received|deposited|refund(ed)?|cr)\b/i);
+  if(d<0&&c<0)return null;
+  const type=(d>=0&&(c<0||d<c))?'EXPENSE':'INCOME';let mer='';
+  for(const r of(type==='INCOME'?[RX.fr,RX.to,RX.at]:[RX.to,RX.at,RX.fr])){for(const m of t.matchAll(r)){const v=m[1].trim().replace(/[.-]+$/,''),l=v.toLowerCase();if(BAD.includes(l)||l.startsWith('your ')||l.startsWith('a/c'))continue;mer=v;break}if(mer)break}
+  return{type,amountMinor:a,merchant:mer}
+}
+function fromSms(text){
+  const p=parseSms(String(text||''));if(!p)return toast('Not recognised as a bank debit or credit alert');
+  openM();mtype=p.type;$('#f-amt').value=p.amountMinor/100;$('#f-mer').value=p.merchant;cats(gcat(p.merchant,p.type));tg();
+  $('#mt').textContent=(p.type==='INCOME'?'Credit':'Debit')+' detected: what was it for?';$('#f-note').focus();
+}
+function chkHash(){
+  const m=location.hash.match(/^#sms=(.*)$/);if(!m||!store)return;
+  let s='';try{s=decodeURIComponent(m[1].replace(/\+/g,' '))}catch(e){return}
+  try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}
+  try{const k=s.slice(0,200),o=JSON.parse(localStorage.getItem('lg_last')||'{}');if(o.k===k&&Date.now()-o.t<120000)return;localStorage.setItem('lg_last',JSON.stringify({k,t:Date.now()}))}catch(e){}
+  fromSms(s);
+}
+addEventListener('hashchange',chkHash);
 
 /* ---------- start ---------- */
 (async()=>{
@@ -229,6 +261,7 @@ document.addEventListener('change',async e=>{
   store=st||localStore();
   $('#sync').textContent=st?'☁ Synced to your Claude account':'Saved on this device only';
   await store.init();
+  chkHash();
 })();
 </script>
 </body>
